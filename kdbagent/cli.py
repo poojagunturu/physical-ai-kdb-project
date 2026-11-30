@@ -16,8 +16,9 @@ from kdb_tools.actions import Failed
 from kdb_tools.export import ExportError, export
 from pydantic_ai.exceptions import AgentRunError
 
-from . import ask, ingest
+from . import ingest
 from . import lake as KL
+from . import ask
 
 
 def main(argv: list[str] | None = None) -> int:

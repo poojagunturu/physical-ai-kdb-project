@@ -9,6 +9,7 @@ import dataclasses
 import shutil
 from pathlib import Path
 
+from kdbagent import ask, cli
 import pytest
 from fpdf import FPDF
 from pydantic_ai.messages import ModelResponse, RetryPromptPart, ToolCallPart
@@ -25,7 +26,7 @@ from kdb_tools.lake import COMPOSE, Lake, load_config, store_for
 from kdb_tools.report import Report
 from kdb_tools.seed import seed_action
 from kdb_tools.tools import KdbTools
-from kdbagent import ask, cli, ingest
+from kdbagent import ingest
 from kdbagent import lake as KL
 
 STARTER = Path(__file__).resolve().parents[1]
