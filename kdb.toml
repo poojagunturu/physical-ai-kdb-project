@@ -11,7 +11,7 @@
 
 # OpenRouter, with a free model or with a credit limit set on the key:
 base_url = "https://openrouter.ai/api/v1"
-model = "google/gemini-4-carbon"
+model = "deepseek/deepseek-v4.1-flash-1017"
 context =  1048576
 api_key_env = "OPENROUTER_API_KEY"
 
