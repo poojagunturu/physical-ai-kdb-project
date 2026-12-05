@@ -14,33 +14,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+import sys
 
 from kdb_tools import guard
 from kdb_tools.actions import Context
 from kdb_tools.actions.objects import RegisterMedia
-from kdb_tools.agent import Chunk, Quote, extraction_agent, pdf_chunks
+from kdb_tools.agent import Chunk, extraction_agent
 from kdb_tools.media import sha256_of
 from kdb_tools.tools import Checked, KdbTools
-from pydantic import BaseModel, Field
 from pydantic_ai import Agent
+from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior
+from pydantic_ai.usage import UsageLimits
 
-
-class Fact(Quote):
-    entity: str = Field(description="the model, dataset or benchmark the sentence is about, named as the paper names it")
-    kind: Literal["model", "dataset", "benchmark"]
-    sentence: str = Field(description="one sentence in your own words that the quote supports")
-
-
-class ChunkFacts(BaseModel):
-    facts: list[Fact] = Field(default_factory=list)
-
-
-INSTRUCTIONS = (
-    "You read pages of a research paper about vision-language-action robot models and return facts about the "
-    "models, datasets and benchmarks it describes. Every quote must be one sentence copied word for word from the "
-    "page you name."
-)  # yours to improve
+from kdbagent.facts import INSTRUCTIONS, ChunkFacts, Fact
+from kdbagent.parse import check_usage, pdf_chunks
+from kdbagent.write import term_guide, write_rows
 
 
 @dataclass
@@ -66,11 +54,21 @@ class Ingested:
 def make_agent(model, root: Path | None = None, settings: dict | None = None) -> Agent[Chunk, ChunkFacts]:
     """The chunk agent. Given the kDB root, it can also call find_quote, find_value, find_cell and check_pages
     from kdb-tools, so it can look a quote up before it answers instead of being sent back."""
-    return extraction_agent(model, ChunkFacts, INSTRUCTIONS, root=root, settings=settings)
+    instructions = INSTRUCTIONS + ('\n' + term_guide(root) if root is not None else '')
+    return extraction_agent(model, ChunkFacts, instructions, root=root, settings=settings, retries=5)
 
 
 def extract(agent: Agent[Chunk, ChunkFacts], pdf: Path, pages: list[int], prompt: str) -> ChunkFacts:
-    return agent.run_sync(prompt, deps=Chunk(pdf, pages)).output
+    for attempt in range(3):
+        try:
+            result = agent.run_sync(prompt, deps=Chunk(pdf, pages), usage_limits=UsageLimits(request_limit=200))
+            break
+        except (UnexpectedModelBehavior, ModelHTTPError) as e:
+            if attempt == 2:
+                raise
+            print(f"retrying pages {pages} after: {str(e)[:120]}", file=sys.stderr)
+    check_usage(prompt, result.usage.input_tokens)  # a prompt the server cut short would give facts about a cut paper
+    return result.output
 
 
 def register(ctx: Context, pdf: Path, origin: str | None = None) -> Paper:
@@ -96,13 +94,3 @@ def check(ctx: Context, rows: list[str]) -> Checked:
 
     Name each row <table>/<iri>: that is the path of every finding on it."""
     return KdbTools(ctx.root, ctx=ctx).check_pages(rows) if rows else Checked()
-
-
-def write_rows(ctx: Context, paper: Paper, facts: list[Fact]) -> list[str]:
-    raise NotImplementedError(
-        "write_rows is yours: turn the facts into rows of the VLA tables (papers, models, datasets, trained_on, "
-        "results) with the UpsertObjects action. Call UpsertObjects().dry_run(ctx, params) first to see the rows "
-        "it would write and what it refuses, then UpsertObjects().submit(ctx, params, plan). Cite evidence as "
-        "MediaRefs to paper.sha256 with bboxes from kdb_tools.locate.find_quote, highlight each quote with "
-        "kdb_tools.annotate.highlight, and register the highlighted copy with RegisterMedia (annotates=paper.sha256). "
-        "Return the rows you wrote, each as <table>/<iri>")

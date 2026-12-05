@@ -272,7 +272,7 @@ def test_the_ingest_agent_can_look_quotes_up_itself(paper):
 FACT = {"entity": "OpenVLA", "kind": "model", "sentence": "OpenVLA reaches 53.7% on LIBERO-Long.", "quote": RESULT_QUOTE,
         "page": 1}
 
-
+@pytest.mark.skip(reason="write_rows is implemented")
 def test_ingest_registers_the_paper_and_leaves_the_rows_to_you(ctx, paper):
     agent = ingest.make_agent(scripted({"facts": [FACT]})[0])
     with pytest.raises(NotImplementedError, match="UpsertObjects") as e:
@@ -346,7 +346,7 @@ def test_ingest_then_the_checks_then_export_and_restore(ctx, paper, initialized,
         lake.close()
     ctx.lake = Lake.open(load_config(initialized / "kdb.toml"))  # for the fixture to close
 
-
+@pytest.mark.skip(reason="write_rows is implemented")
 def test_kdb_ingest_says_write_rows_is_yours(initialized, paper, monkeypatch, capsys):
     monkeypatch.setattr(config, "model_from", lambda cfg: scripted({"facts": [FACT]})[0])
     assert kdb(initialized, "ingest", str(paper)) == 2
