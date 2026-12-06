@@ -377,9 +377,82 @@ def test_the_ask_agent_sends_back_evidence_that_is_not_on_the_row(ctx, paper):
     assert any("evidence[3]" in str(s) for s in seen) and any("made-up" in str(s) for s in seen)
 
 
-def test_commands_still_to_write_say_so(initialized, capsys):
-    assert kdb(initialized, "history") == 2
-    assert "not written yet" in capsys.readouterr().err
+def lake_with_openvla(project, paper):
+    """A model row whose evidence is highlighted in a registered annotated copy, as ingest leaves it."""
+    c = KL.open_context(project / "kdb.toml", project / "kdb")
+    try:
+        RegisterMedia().submit(c, {"path": "papers/2406.09246.pdf", "origin": "https://arxiv.org/abs/2406.09246"})
+        sha = M.sha256_of(paper.read_bytes())
+        boxes = KdbTools(c.root).find_quote("2406.09246", 1, QUOTE).boxes
+        bbox = [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
+        assert highlight(paper, c.root / "annotated" / paper.name, [(1, QUOTE, "openvla-0", bbox)]) == [True]
+        RegisterMedia().submit(c, {"path": f"annotated/{paper.name}", "origin": "highlights", "annotates": sha})
+        iri = c.iri_base + "models/openvla"
+        UpsertObjects().submit(c, {"class_iri": MODEL, "rows": [{"iri": iri, "title": "OpenVLA", "aliases": ["OpenVLA-7B"],
+                                   "evidence": [{"sha256": sha, "page": 1, "bbox": bbox, "quote": QUOTE}]}]})
+        return iri
+    finally:
+        c.lake.close()
+
+
+def test_history_is_empty_before_the_first_question(initialized, capsys):
+    assert kdb(initialized, "history") == 0
+    assert "no questions yet" in capsys.readouterr().out
+
+
+def test_the_search_tools_find_the_row_and_its_quote(initialized, paper):
+    from kdbagent.library import AskTools
+
+    iri = lake_with_openvla(initialized, paper)
+    c = KL.open_context(initialized / "kdb.toml", initialized / "kdb", model="scripted")
+    try:
+        tools = AskTools(c.root, ctx=c)
+        [hit] = tools.library.search("openvla 7b")["rows"]
+        assert hit["iri"] == iri and hit["evidence"] == 1 and hit["papers"] == ["2406.09246"]
+        assert tools.library.evidence(iri)["entries"] == [{"index": 0, "paper": "2406.09246", "page": 1, "quote": QUOTE}]
+        assert tools.sql("SELECT title FROM models")["rows"] == [{"title": "OpenVLA"}]
+        with pytest.raises(Exception, match="one SELECT"):
+            tools.sql("DELETE FROM models")
+    finally:
+        c.lake.close()
+
+
+def test_ask_show_save_and_history(initialized, paper, monkeypatch, capsys):
+    iri = lake_with_openvla(initialized, paper)
+    claim = {"text": "OpenVLA was trained on 970k robot episodes.", "object": iri, "evidence": [0]}
+    monkeypatch.setattr(cli.config, "model_from", lambda cfg: scripted({"answerable": True, "claims": [claim]})[0])
+    assert kdb(initialized, "ask", "What was OpenVLA trained on?", "--show", "--save", "--no-open") == 0
+    out = capsys.readouterr().out
+    assert "OpenVLA was trained on 970k robot episodes. [1]" in out and QUOTE in out
+    assert "(highlighted)" in out and "saved as " in out
+    assert list((initialized / "show" / "1").glob("01-2406.09246-p1.png"))
+
+    c = KL.open_context(initialized / "kdb.toml", initialized / "kdb")
+    try:
+        [(question, drew_on, evidence)] = c.lake.con.execute("SELECT question, drew_on, evidence FROM analyses").fetchall()
+        assert question == "What was OpenVLA trained on?" and list(drew_on) == [iri]
+        root = initialized / "kdb"
+        assert V.validate(root, lake=c.lake).findings == []
+        assert G.ground(root, lake=c.lake, store=c.store).findings == []
+    finally:
+        c.lake.close()
+
+    assert kdb(initialized, "history") == 0
+    listed = capsys.readouterr().out
+    assert "What was OpenVLA trained on?" in listed and "[saved]" in listed
+    assert kdb(initialized, "history", "1") == 0
+    assert "lake snapshot" in capsys.readouterr().out
+
+
+def test_a_refusal_is_recorded_and_cannot_be_saved(initialized, monkeypatch, capsys):
+    refusal = {"answerable": False, "note": "no row reports results on ManiSkill"}
+    monkeypatch.setattr(cli.config, "model_from", lambda cfg: scripted(refusal)[0])
+    assert kdb(initialized, "ask", "How does OpenVLA do on ManiSkill?", "--save") == 1
+    captured = capsys.readouterr()
+    assert "does not contain the answer" in captured.out and "ManiSkill" in captured.out
+    assert "a refusal has no evidence" in captured.err
+    assert kdb(initialized, "history") == 0
+    assert "refused" in capsys.readouterr().out
 
 
 def test_a_missing_kdb_toml_says_to_copy_the_example(tmp_path, capsys):

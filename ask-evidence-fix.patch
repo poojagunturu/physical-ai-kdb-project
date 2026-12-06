@@ -1,0 +1,116 @@
+diff --git a/kdbagent/ask.py b/kdbagent/ask.py
+index b2313e8..be8a33b 100644
+--- a/kdbagent/ask.py
++++ b/kdbagent/ask.py
+@@ -14,6 +14,8 @@ and a refusal that makes claims. The agent cannot write: it has no action tools.
+ from __future__ import annotations
+ 
+ import functools
++import os
++import sys
+ 
+ from kdb_tools.actions import Context
+ from kdb_tools.tools import ToolInputError
+@@ -66,11 +68,13 @@ def _retry(fn):
+         try:
+             return fn(*args, **kwargs)
+         except ToolInputError as e:  # a call the model should correct: it gets the message
++            if os.environ.get("KDB_DEBUG"):  # KDB_DEBUG=1 kdb ask ...: see each rejected call
++                print(f"[tool {fn.__name__}] {kwargs} -> {e}", file=sys.stderr)
+             raise ModelRetry(str(e)) from e
+     return wrapped
+ 
+ 
+-def make_agent(model, settings: dict | None = None, retries: int = 2) -> Agent[AskTools, Answer]:
++def make_agent(model, settings: dict | None = None, retries: int = 3) -> Agent[AskTools, Answer]:
+     agent = Agent(model, deps_type=AskTools, output_type=Answer, instructions=INSTRUCTIONS, retries=retries,
+                   model_settings=settings or None)
+ 
+@@ -149,7 +153,9 @@ def make_agent(model, settings: dict | None = None, retries: int = 2) -> Agent[A
+     def get_object(ctx: RunContext[AskTools], iri: str) -> dict | None:
+         """The row with this iri, compact, or null. Read its quotes with evidence."""
+         lib = ctx.deps.library
+-        if iri not in lib.rows:
++        try:
++            iri, _ = lib.find_row(iri)
++        except ToolInputError:
+             return None
+         table, row = lib.rows[iri]
+         return lib.compact(table, row)
+@@ -164,6 +170,10 @@ def make_agent(model, settings: dict | None = None, retries: int = 2) -> Agent[A
+         for c in answer.claims:
+             if not c.text.strip():
+                 raise ModelRetry("every claim needs its sentence in text")
++            try:  # the iri with #evidence/<n>, a trailing slash or a title: cite the row's own iri
++                c.object, _ = ctx.deps.library.find_row(c.object)
++            except ToolInputError as e:
++                raise ModelRetry(f"claim cites the row {c.object}, which does not exist: {e}") from e
+             row = ctx.deps.get_object(c.object)
+             if row is None:
+                 raise ModelRetry(f"claim cites the row {c.object}, which does not exist")
+diff --git a/kdbagent/library.py b/kdbagent/library.py
+index 711d8b7..23c9ec0 100644
+--- a/kdbagent/library.py
++++ b/kdbagent/library.py
+@@ -177,16 +177,46 @@ class Library:
+                 out[col] = v
+         return out
+ 
++    def find_row(self, ref: str) -> tuple[str, int | None]:
++        """The IRI of the row a model names, and an evidence index if it named one. Takes the IRI, the IRI
++        with #evidence/<n> (the form the sources print), a trailing slash or other case, or a unique title."""
++        ref = ref.strip().strip("<>\"'")
++        index = None
++        m = re.match(r"^(.*)#evidence/(\d+)$", ref)
++        if m:
++            ref, index = m.group(1), int(m.group(2))
++        ref = ref.split("#", 1)[0].rstrip("/")
++        if ref in self.rows:
++            return ref, index
++        lower = {i.lower(): i for i in self.rows}
++        if ref.lower() in lower:
++            return lower[ref.lower()], index
++        tail = [i for i in self.rows if i.lower().endswith("/" + ref.lower().lstrip("/"))]  # such as models/openvla
++        if len(tail) == 1:
++            return tail[0], index
++        want = norm(ref)
++        named = [i for i, (_, r) in self.rows.items()
++                 if want and want in {norm(x) for x in [r.get("title") or "", *(r.get("aliases") or [])] if x}]
++        if len(named) == 1:
++            return named[0], index
++        hint = f"; it could be: {', '.join(named[:8])}" if named else "; copy the iri of a row from search or find_results"
++        raise ToolInputError(f"there is no row {ref!r}{hint}")
++
+     def evidence(self, iri: str, indexes: list[int] | None = None, limit: int = 10) -> dict:
+-        """The entries of a row's evidence by index: paper, page, and the quote or table value."""
+-        if iri not in self.rows:
+-            raise ToolInputError(f"there is no row {iri}; use search or find_results to find one")
++        """The entries of a row's evidence by index: paper, page, and the quote or table value. Indexes that
++        do not exist are left out with a note, not refused, so one wrong number does not cost a retry."""
++        iri, frag_index = self.find_row(iri)
++        if indexes is None and frag_index is not None:
++            indexes = [frag_index]
+         table, row = self.rows[iri]
+         refs = refs_of(row.get("evidence"))
++        note = ""
+         if indexes is not None:
+             bad = [i for i in indexes if not 0 <= i < len(refs)]
++            indexes = [i for i in indexes if 0 <= i < len(refs)]
+             if bad:
+-                raise ToolInputError(f"{iri} has evidence entries 0 to {len(refs) - 1}, not {bad}")
++                note = f"{iri} has evidence entries 0 to {len(refs) - 1}; {bad} do not exist"
++                indexes = indexes or None  # nothing valid asked: show them all
+         picked = [(i, refs[i]) for i in (indexes if indexes is not None else range(len(refs)))]
+         entries = []
+         for i, r in picked:
+@@ -195,7 +225,10 @@ class Library:
+                 if r.get(key) is not None:
+                     e[key] = r[key]
+             entries.append(e)
+-        return {"row": self.compact(table, row), **cut(entries, limit, "entries")}
++        out = {"row": self.compact(table, row), **cut(entries, limit, "entries")}
++        if note:
++            out["note"] = (note + "; " + out["note"]) if "note" in out else note
++        return out
+ 
+     # --- searches ---

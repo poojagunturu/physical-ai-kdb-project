@@ -7,6 +7,7 @@ folder next to it, so you can run it from anywhere inside your project.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -19,6 +20,11 @@ from pydantic_ai.exceptions import AgentRunError
 from . import ingest
 from . import lake as KL
 from . import ask
+from . import history as H
+from . import save as S
+from . import show as SH
+from .citations import render, resolve
+from .library import AskTools
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -36,16 +42,21 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("question")
     a.add_argument("--show", action="store_true", help="show each cited region with its highlight")
     a.add_argument("--save", action="store_true", help="file the answer back into the lake as an Analysis row")
+    a.add_argument("--json", action="store_true", help="print the answer as JSON instead of text")
+    a.add_argument("--no-open", action="store_true", help="with --show, do not open the page in a browser")
     e = sub.add_parser("export", help="write the lake into a folder to submit, such as your shared Drive folder")
     e.add_argument("out", type=Path)
-    sub.add_parser("history", help="list earlier questions, answers and citations")
+    h = sub.add_parser("history", help="list earlier questions, answers and citations")
+    h.add_argument("id", type=int, nargs="?", help="show one question in full")
+    h.add_argument("--limit", type=int, default=20, help="how many questions to list (default 20)")
+    h.add_argument("--show", action="store_true", help="with an id: show its cited regions again")
+    h.add_argument("--save", action="store_true", help="with an id: file that answer as an Analysis row")
+    h.add_argument("--no-open", action="store_true", help="with --show, do not open the page in a browser")
     args = p.parse_args(argv)
     toml = args.config or KL.find_config()
     root = args.kdb or toml.absolute().parent / "kdb"
     name = "lake init" if args.cmd == "lake" else args.cmd
     try:
-        if args.cmd == "history" or (args.cmd == "ask" and (args.show or args.save)):
-            raise NotImplementedError("the SQLite history, --show and --save")
         if args.cmd == "lake":
             for line in KL.init(toml, root, args.team):
                 print(line)
@@ -54,15 +65,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"exported to {export(KL.lake_config(toml), root, args.out)}")
         elif args.cmd == "ingest":
             return _ingest(toml, root, args)
+        elif args.cmd == "history":
+            return _history(toml, root, args)
         else:
-            cfg = config.load(toml)
-            guard.check(args.question, cfg.context)
-            ctx = KL.open_context(toml, root, model=cfg.model)
-            try:
-                out = ask.answer(ask.make_agent(config.model_from(cfg), config.settings_from(cfg)), ctx, args.question)
-            finally:
-                ctx.lake.close()
-            print(out.model_dump_json(indent=1))  # yours: print each claim with its paper, page and quote
+            return _ask(toml, root, args)
     except NotImplementedError as e:
         print(f"kdb {name}: not written yet: {e}", file=sys.stderr)
         return 2
@@ -78,6 +84,84 @@ def main(argv: list[str] | None = None) -> int:
         print(f"kdb {name}: {e}", file=sys.stderr)
         return 1
     return 0
+
+
+def _ask(toml: Path, root: Path, args) -> int:
+    cfg = config.load(toml)
+    guard.check(args.question, cfg.context)
+    ctx = KL.open_context(toml, root, model=cfg.model)
+    try:
+        tools, usage = AskTools(ctx.root, ctx=ctx), {}
+        out = ask.answer(ask.make_agent(config.model_from(cfg), config.settings_from(cfg)), ctx, args.question,
+                         usage=usage, tools=tools)
+        cites = resolve(out, tools.library)
+        version = H.kdb_version(ctx.root, ctx.lake.snapshot())
+        printed = render(args.question, out, cites)
+        with H.History(H.path_for(toml)) as hist:
+            qid = hist.add(args.question, out, printed, cites, cfg.model, version, usage)
+            tokens = f", {usage['input_tokens']} tokens in" if usage.get("input_tokens") is not None else ""
+            footer = f"(history #{qid}: {version}{tokens})"
+            print(out.model_dump_json(indent=1) if args.json else f"{printed}\n\n{footer}")
+            if args.show:
+                _show(ctx, toml, qid, printed, cites, args.no_open)
+            if args.save:
+                _save(ctx, hist, qid, args.question, [c.text for c in out.claims], cites)
+    finally:
+        ctx.lake.close()
+    return 0
+
+
+def _history(toml: Path, root: Path, args) -> int:
+    path = H.path_for(toml)
+    if args.id is None:
+        if args.show or args.save:
+            raise KL.LakeError("give the id of the question to show or save, such as kdb history 3 --show")
+        rows = []
+        if path.exists():
+            with H.History(path) as hist:
+                rows = hist.recent(args.limit)
+        print(H.listing(rows))
+        return 0
+    if not path.exists():
+        raise KL.LakeError(f"there is no history yet at {path}")
+    with H.History(path) as hist:
+        row = hist.get(args.id)
+        if row is None:
+            raise KL.LakeError(f"there is no question #{args.id} in the history")
+        cites = H.stored_citations(hist.citations(args.id))
+        print(H.detail(row, cites))
+        if args.show or args.save:
+            cfg = config.load(toml)
+            ctx = KL.open_context(toml, root, model=cfg.model)
+            try:
+                if args.show:
+                    _show(ctx, toml, args.id, row["answer"], cites, args.no_open)
+                if args.save:
+                    claims = [c["text"] for c in json.loads(row["claims"])]
+                    _save(ctx, hist, args.id, row["question"], claims, cites)
+            finally:
+                ctx.lake.close()
+    return 0
+
+
+def _show(ctx, toml: Path, qid: int, printed: str, cites, no_open: bool) -> None:
+    if not cites:
+        print("nothing to show: the answer cites no evidence")
+        return
+    folder = toml.absolute().parent / "show" / str(qid)
+    shown = SH.show(ctx, cites, folder)
+    page = SH.write_page(folder, printed, shown)
+    print("\n" + SH.report(shown, page))
+    if not no_open:
+        SH.open_page(page)
+
+
+def _save(ctx, hist, qid: int, question: str, claims: list[str], cites) -> None:
+    iri, warnings = S.save(ctx, S.analysis_row(ctx, question, claims, cites))
+    hist.mark_saved(qid, iri)
+    print(f"\nsaved as {iri} (okf-validate and okf-ground pass on analyses/{iri})")
+    for w in warnings:
+        print(f"warning {w}")
 
 
 def _ingest(toml: Path, root: Path, args) -> int:
