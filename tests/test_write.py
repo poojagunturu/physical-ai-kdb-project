@@ -224,3 +224,10 @@ def test_a_model_and_a_dataset_with_one_name_do_not_share_it(tmp_path, capsys):
     titles = [r["title"] for c in stub.CALLS if c[0] == "upsert" for r in c[2] if c[1].endswith(("/model", "/dataset"))]
     assert sorted(titles) == ["ALOHA", "ALOHA (dataset)"]
     assert "another row has this name" in capsys.readouterr().err
+
+
+def test_a_name_that_is_the_papers_own_title_is_not_given_to_a_model(tmp_path):
+    title = "Fine-Tuning Vision-Language-Action Models: Optimizing Speed and Success"
+    run(tmp_path, [Fact(entity="OpenVLA-OFT", kind="model", sentence="s", quote=FIND, page=1, aliases=[title.replace(": ", " "), "OFT"])])
+    model = next(r for c in stub.CALLS if c[0] == "upsert" and c[1].endswith("/model") for r in c[2])
+    assert model["aliases"] == ["OFT"]

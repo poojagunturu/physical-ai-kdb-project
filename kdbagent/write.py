@@ -300,6 +300,7 @@ class Builder:
     def __init__(self, ctx, paper, terms: Terms, evidence: Evidence):
         self.ctx, self.paper, self.terms, self.evidence = ctx, paper, terms, evidence
         self.resolvers = {"models": Resolver("models"), "datasets": Resolver("datasets")}
+        self.paper_names: dict[str, str] = {}  # the paper being written: norm(title) -> its IRI
         self.known: dict[str, dict[str, str]] = {}  # table -> norm(title or alias) -> iri, from the lake
         self.rows: dict[str, list[dict]] = {t: [] for t in ORDER}
         self.skipped: list[str] = []
@@ -319,17 +320,18 @@ class Builder:
         return self.known[table]
 
     def taken_names(self) -> dict[str, str]:
-        """Every name a model, dataset or paper row of the lake already has, and the IRI that has it."""
-        taken: dict[str, str] = {}
-        for table in ("models", "datasets"):
-            for k, iri in self.lake_names(table).items():
-                taken.setdefault(k, iri)
+        """Every name a paper, model or dataset row has (the lake's rows and this paper's own), and the IRI that
+        has it. Paper titles come first: a title is what it is, so a model or dataset gives way to it."""
+        taken: dict[str, str] = dict(self.paper_names)
         try:
             for iri, title in self.ctx.lake.con.execute('SELECT iri, title FROM "papers"').fetchall():
                 if title:
                     taken.setdefault(norm(title), iri)
         except Exception:  # a lake without a papers table has no paper names to avoid
             pass
+        for table in ("models", "datasets"):
+            for k, iri in self.lake_names(table).items():
+                taken.setdefault(k, iri)
         return taken
 
     def draft(self, table: str, name: str) -> Draft:
@@ -498,10 +500,9 @@ class Builder:
 
     def paper_row(self) -> None:
         title = paper_title(self.evidence.doc, self.paper.arxiv_id)
-        self.rows["papers"].append({
-            "iri": self.iri("papers", self.paper.arxiv_id), "title": title,
-            "arxiv_id": self.paper.arxiv_id, "media": self.paper.sha256,
-        })
+        iri = self.iri("papers", self.paper.arxiv_id)
+        self.paper_names[norm(title)] = iri
+        self.rows["papers"].append({"iri": iri, "title": title, "arxiv_id": self.paper.arxiv_id, "media": self.paper.sha256})
 
 
 def hash6(text: str) -> str:
