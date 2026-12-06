@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from dataclasses import dataclass, field
-from functools import cached_property
 from pathlib import Path
 
 from kdb_tools import bundle as B
@@ -29,6 +29,9 @@ STOP = {"the", "a", "an", "of", "on", "in", "for", "and", "or", "to", "is", "are
         "who", "how", "does", "do", "did", "with", "by", "from", "at", "as", "its", "their", "that", "this", "be",
         "model", "models", "paper", "papers", "report", "reported", "reports"}
 LONG = 240  # characters of a text cell shown before it is cut
+# pydantic-ai runs the sync tools of one model turn in parallel threads, and they share one DuckDB
+# connection, whose results get mixed up when two threads query it at once: every tool holds this.
+LAKE = threading.RLock()
 
 
 @dataclass
@@ -88,6 +91,8 @@ class Library:
         self.terms = terms
         self.papers = papers  # sha256 -> paper id, such as 2406.09246
         self.rows = {r["iri"]: (t, r) for t, rows in tables.items() for r in rows}
+        self.titles = {str(r.get("arxiv_id")): r.get("title") for r in tables.get("papers", [])
+                       if r.get("arxiv_id") and r.get("title")}
         self.narrower: dict[str, set[str]] = {}
         for t in terms.values():
             for b in t.broader:
@@ -177,16 +182,46 @@ class Library:
                 out[col] = v
         return out
 
-    def evidence(self, iri: str, indexes: list[int] | None = None, limit: int = 10) -> dict:
-        """The entries of a row's evidence by index: paper, page, and the quote or table value."""
-        if iri not in self.rows:
-            raise ToolInputError(f"there is no row {iri}; use search or find_results to find one")
+    def find_row(self, ref: str) -> tuple[str, int | None]:
+        """The IRI of the row a model names, and an evidence index if it named one. Takes the IRI, the IRI
+        with #evidence/<n> (the form the sources print), a trailing slash or other case, or a unique title."""
+        ref = ref.strip().strip("<>\"'")
+        index = None
+        m = re.match(r"^(.*)#evidence/(\d+)$", ref)
+        if m:
+            ref, index = m.group(1), int(m.group(2))
+        ref = ref.split("#", 1)[0].rstrip("/")
+        if ref in self.rows:
+            return ref, index
+        lower = {i.lower(): i for i in self.rows}
+        if ref.lower() in lower:
+            return lower[ref.lower()], index
+        tail = [i for i in self.rows if i.lower().endswith("/" + ref.lower().lstrip("/"))]  # such as models/openvla
+        if len(tail) == 1:
+            return tail[0], index
+        want = norm(ref)
+        named = [i for i, (_, r) in self.rows.items()
+                 if want and want in {norm(x) for x in [r.get("title") or "", *(r.get("aliases") or [])] if x}]
+        if len(named) == 1:
+            return named[0], index
+        hint = f"; it could be: {', '.join(named[:8])}" if named else "; copy the iri of a row from search or find_results"
+        raise ToolInputError(f"there is no row {ref!r}{hint}")
+
+    def evidence(self, iri: str, indexes: list[int] | None = None, limit: int = 6) -> dict:
+        """The entries of a row's evidence by index: paper, page, and the quote or table value. Indexes that
+        do not exist are left out with a note, not refused, so one wrong number does not cost a retry."""
+        iri, frag_index = self.find_row(iri)
+        if indexes is None and frag_index is not None:
+            indexes = [frag_index]
         table, row = self.rows[iri]
         refs = refs_of(row.get("evidence"))
+        note = ""
         if indexes is not None:
             bad = [i for i in indexes if not 0 <= i < len(refs)]
+            indexes = [i for i in indexes if 0 <= i < len(refs)]
             if bad:
-                raise ToolInputError(f"{iri} has evidence entries 0 to {len(refs) - 1}, not {bad}")
+                note = f"{iri} has evidence entries 0 to {len(refs) - 1}; {bad} do not exist"
+                indexes = indexes or None  # nothing valid asked: show them all
         picked = [(i, refs[i]) for i in (indexes if indexes is not None else range(len(refs)))]
         entries = []
         for i, r in picked:
@@ -195,7 +230,13 @@ class Library:
                 if r.get(key) is not None:
                     e[key] = r[key]
             entries.append(e)
-        return {"row": self.compact(table, row), **cut(entries, limit, "entries")}
+        out = {"row": self.compact(table, row), **cut(entries, limit, "entries")}
+        titles = {p: self.titles[p] for p in sorted({e["paper"] for e in entries[:limit]}) if p in self.titles}
+        if titles:
+            out["paper_titles"] = titles
+        if note:
+            out["note"] = (note + "; " + out["note"]) if "note" in out else note
+        return out
 
     # --- searches ---
 
@@ -220,7 +261,7 @@ class Library:
             self._text[row["iri"]] = (norm(" ".join(head)), norm(" ".join(ev)))
         return self._text[row["iri"]]
 
-    def search(self, text: str, table: str | None = None, limit: int = 15) -> dict:
+    def search(self, text: str, table: str | None = None, limit: int = 10) -> dict:
         """Rows whose names, terms or evidence quotes hold the words, best first: a word in the name
         counts three, one in a quote counts one, and rows that hold more of the words come first."""
         if table is not None and table not in self.tables:
@@ -241,7 +282,7 @@ class Library:
 
     def find_results(self, model: str | None = None, benchmark: str | None = None, task: str | None = None,
                      embodiment: str | None = None, perturbation: str | None = None, metric: str | None = None,
-                     limit: int = 40) -> dict:
+                     order: str | None = None, limit: int = 20) -> dict:
         """Results under the given conditions. A term includes its narrower terms, and a benchmark
         matches the benchmark or the suite column, so LIBERO finds every LIBERO suite."""
         want: list[tuple[tuple[str, ...], set[str]]] = []
@@ -260,12 +301,20 @@ class Library:
                 continue
             if all(any(row.get(c) in iris for c in cols) for cols, iris in want):
                 out.append(row)
+        if order not in (None, "highest", "lowest"):
+            raise ToolInputError(f"order is highest, lowest or left out, not {order!r}")
         out.sort(key=lambda r: (self.name(r.get("model")), self.name(r.get("benchmark")), self.name(r.get("suite")),
                                 self.name(r.get("perturbation")) or "", r["iri"]))
+        if order:  # by value, rows with no number last
+            out = [r for r in out if isinstance(r.get("value"), (int, float))] + \
+                  [r for r in out if not isinstance(r.get("value"), (int, float))]
+            numbered = [r for r in out if isinstance(r.get("value"), (int, float))]
+            numbered.sort(key=lambda r: r["value"], reverse=order == "highest")
+            out = numbered + out[len(numbered):]
         return cut([self.compact("results", r) for r in out], limit, "rows")
 
     def training(self, model: str | None = None, dataset: str | None = None, role: str | None = None,
-                 limit: int = 40) -> dict:
+                 limit: int = 20) -> dict:
         """Training links: which model was trained on which dataset, in which role (with narrower roles)."""
         models = self.resolve_rows(model, "models") if model else None
         datasets = self.resolve_rows(dataset, "datasets") if dataset else None
@@ -287,8 +336,14 @@ class Library:
 class AskTools(KdbTools):
     """KdbTools with the Library of its lake, built on first use, and a read-only SQL query."""
 
-    @cached_property
+    @property
     def library(self) -> Library:
+        with LAKE:
+            if getattr(self, "_library", None) is None:
+                self._library = self._load_library()
+            return self._library
+
+    def _load_library(self) -> Library:
         ctx = self._context()
         o = self._ontology()
         tables = {}
@@ -312,6 +367,10 @@ class AskTools(KdbTools):
 
     def sql(self, query: str, limit: int = 50) -> dict:
         """A SELECT over the lake's tables, run as a subquery so it cannot change anything."""
+        with LAKE:
+            return self._sql(query, limit)
+
+    def _sql(self, query: str, limit: int) -> dict:
         ctx = self._context()
         q = query.strip().rstrip(";").strip()
         if ";" in q or not re.match(r"(?is)^(select|with)\b", q):
@@ -339,4 +398,3 @@ class AskTools(KdbTools):
         if len(rows) > limit:
             out["note"] = f"more than {limit} rows; add a WHERE or an aggregate"
         return out
-

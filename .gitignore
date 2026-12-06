@@ -1,2 +1,8 @@
 .env
 .DS_Store
+ingest_all.sh
+nohup.out
+logs/*
+
+# pictures written by kdb ask --show
+show/
