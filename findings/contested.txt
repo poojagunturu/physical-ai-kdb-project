@@ -1,0 +1,30 @@
+https://data.aegean.ai/vla/team-vpg/models/openvla#evidence/7
+  disputed by https://data.aegean.ai/vla/team-vpg/models/openvla-oft#evidence/16
+https://data.aegean.ai/vla/team-vpg/models/openvla#evidence/11
+  disputed by https://data.aegean.ai/vla/team-vpg/models/openvla#evidence/70
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-libero-plus-success-rate-c6836c#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-libero-task-success-rate-0c3cac#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-nora-libero-task-success-rate-8cad4e#evidence/0
+https://data.aegean.ai/vla/team-vpg/models/openvla#evidence/13
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-libero-plus-success-rate-c6836c#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-oft-libero-plus-success-rate-dfa28b#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-nora-libero-task-success-rate-8cad4e#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-libero-task-success-rate-0c3cac#evidence/0
+https://data.aegean.ai/vla/team-vpg/models/openvla#evidence/18
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-libero-task-success-rate-0cb33f#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-libero-task-success-rate-55129b#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-libero-task-success-rate-bdd9cc#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-libero-task-success-rate-ca9212#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-libero-task-success-rate-d7db68#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-libero-task-success-rate-f2dd80#evidence/0
+https://data.aegean.ai/vla/team-vpg/models/openvla-oft#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-oft-libero-task-success-rate-2f090f#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-oft-libero-task-success-rate-e07f2e#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-oft-libero-plus-success-rate-dfa28b#evidence/0
+https://data.aegean.ai/vla/team-vpg/models/openvla-oft#evidence/12
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-oft-libero-task-success-rate-2f090f#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-oft-libero-task-success-rate-e07f2e#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-openvla-oft-libero-plus-success-rate-dfa28b#evidence/0
+https://data.aegean.ai/vla/team-vpg/models/pi-0#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-pi-0-libero-task-success-rate-42dad7#evidence/0
+  disputed by https://data.aegean.ai/vla/team-vpg/results/2510-13626-pi-0-libero-task-success-rate-e6fc5c#evidence/0
