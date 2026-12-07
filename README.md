@@ -11,7 +11,7 @@ questions from the lake alone and cites that evidence for every sentence.
 |---|---|
 | Submission 1: lake export, 30 papers (`team-vpg-263`) | [Google Drive](https://drive.google.com/drive/folders/1SrRYr0s0p08k70T4pN3gyV7TSoOVU366?usp=drive_link) |
 | Submission 2: lake export after ingesting 2510.13626 (`team-vpg-272`) | [Google Drive](https://drive.google.com/drive/folders/1vxouVKGP2bUZ6GDA0NUmlTwOY2PAZb1p?usp=drive_link) |
-| Demo video (uncut) | [Video](<DEMO-VIDEO-LINK>) |
+| Demo video (uncut) | [Video](https://drive.google.com/file/d/1_LbylhRdaqxCsuG-6ZKKwifbLo_ysWmO/view?usp=sharing) |
 | Findings report and its sources | [`findings/`](findings/) |
 
 ### Findings ([`findings/`](findings/))
