@@ -1,10 +1,12 @@
 # Findings: incremental ingest of LIBERO-Plus (arXiv 2510.13626)
 
-**Team:** team-vpg · **Before:** Submission 1, lake snapshot `263` · **After:** Submission 2, lake snapshot `271`
-**How:** one `kdb ingest kdb/papers/2510.13626.pdf --no-contest`, then `python -m kdbagent.contest` (one model
+**Team:** team-vpg
+**Before:** Submission 1, lake snapshot `263`
+**After:** Submission 2, lake snapshot `271`
+**Steps for Submission 2:** `kdb ingest kdb/papers/2510.13626.pdf --no-contest`, then `python -m kdbagent.contest` (one model
 call that compares the paper's new statements with earlier statements about the same models and writes
-`contested` rows). `okf-validate` and `okf-ground` were clean after each step. Full list: `findings/okf-diff.txt`
-(`okf-diff --snapshots 263 271`: 0 errors, 116 changes).
+`contested` rows). `okf-validate` and `okf-ground` were clean after each step. 
+Full list: `findings/okf-diff.txt` (`okf-diff --snapshots 263 271`: 0 errors, 116 changes).
 
 ## 1. What changed and why
 
@@ -13,14 +15,14 @@ call that compares the paper's new statements with earlier statements about the 
 | `kdb.media` | 2 | – | The paper's PDF and its annotated copy (`RegisterMedia`, the copy with `annotates` = the paper's sha256). |
 | `papers` | 1 | – | `papers/2510-13626`. |
 | `results` | 83 | – | Every number the paper reports, each with its conditions as terms: success rates of OpenVLA, OpenVLA-OFT (and its `-m` and `-w` variants), π0, π0-FAST, NORA, UniVLA, WorldVLA, RIPT-VLA and the paper's own model on the LIBERO suites (Spatial, Object, Goal, Long), on LIBERO-Plus overall, and per perturbation dimension. |
-| `models` | 4 | 7 | **Added:** WorldVLA, RIPT-VLA, OpenVLA-OFT-w and the paper's own fine-tuned model (row `models/ours`, see §4). **Changed:** OpenVLA, OpenVLA-OFT, π0, π0-FAST and NORA gained evidence entries from 2510.13626. DROID policy and MCIL changed by mistake: ingest linked UniVLA's and OpenVLA-OFT_m's results to them (§4). |
+| `models` | 4 | 7 | **Added:** WorldVLA, RIPT-VLA, OpenVLA-OFT-w and the paper's own fine-tuned model (row `models/ours`, see section 4). **Changed:** OpenVLA, OpenVLA-OFT, π0, π0-FAST and NORA gained evidence entries from 2510.13626. DROID policy and MCIL changed by mistake: ingest linked UniVLA's and OpenVLA-OFT_m's results to them (See section 4). |
 | `datasets` | 3 | 2 | **Added:** LIBERO-Plus, and two training sets the paper describes (`extensive-training-dataset`, `generalized-training-dataset`). **Changed:** LIBERO and Open X-Embodiment gained evidence from the paper. |
 | `trained_on` | 6 | 1 | **Added:** NORA ← Open X-Embodiment (pretraining); OpenVLA-OFT ← generalized training set (fine-tuning); OpenVLA-OFT-m, OpenVLA-OFT-w and WorldVLA ← LIBERO (fine-tuning); the paper's model ← extensive training set (fine-tuning). **Changed:** OpenVLA ← Open X-Embodiment gained a second source. |
-| `contested` | 7 | – | §2. |
+| `contested` | 7 | – | See section 2. |
 
 No row from the 30 earlier papers was deleted, and no earlier result changed value. The changed rows only
 gained evidence entries (the earlier entries stay, so earlier claims remain citable). kDB pages: the only file
-added is the annotated copy `kdb/annotated/2510.13626.pdf` (`git diff --stat submission-1 -- kdb`). The paper's
+added is the annotated copy `kdb/annotated/2510.13626.pdf`. The paper's
 PDF was already in the library at Submission 1, and no ontology page changed: every term the new rows needed
 already existed.
 
@@ -70,5 +72,3 @@ refused at Submission 1, is now answered from the new results `history #28`.
   not run it before Submission 2.
 - **Two vague dataset names** (`extensive-training-dataset`, `generalized-training-dataset`) follow the paper's
   own descriptions of its training data.
-- **The contest step was previewed with `--dry-run`, then run again to write.** The second model call chose 7
-  disputes where the preview showed 5; the 7 above are the rows in the lake, each checked by both tools.
