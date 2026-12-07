@@ -20,6 +20,7 @@ from pydantic_ai.exceptions import AgentRunError
 from . import ingest
 from . import lake as KL
 from . import ask
+from . import contest
 from . import history as H
 from . import save as S
 from . import show as SH
@@ -38,6 +39,7 @@ def main(argv: list[str] | None = None) -> int:
     i = sub.add_parser("ingest", help="add one paper to the lake")
     i.add_argument("pdf", type=Path)
     i.add_argument("--origin", help="where the PDF came from; default: its arXiv page")
+    i.add_argument("--no-contest", action="store_true", help="skip recording what the paper disputes")
     a = sub.add_parser("ask", help="answer a question from the lake")
     a.add_argument("question")
     a.add_argument("--show", action="store_true", help="show each cited region with its highlight")
@@ -175,7 +177,20 @@ def _ingest(toml: Path, root: Path, args) -> int:
     print(f"{len(done.facts)} facts, {len(done.rows)} rows written")
     for problem in done.checked.errors + done.checked.warnings:
         print(f"{problem.level} {problem.rule} {problem.path}: {problem.message}")
-    return 1 if done.checked.errors else 0
+    if done.checked.errors:
+        return 1
+    if not args.no_contest:  # the rows are in: a failure here keeps them, and kdbagent.contest can run again
+        ctx = KL.open_context(toml, root, model=cfg.model)
+        try:
+            for line in contest.contest(ctx, args.pdf, config.model_from(cfg), config.settings_from(cfg)):
+                print(line)
+        except (Failed, AgentRunError) as e:
+            print(f"kdb ingest: the rows are written, but recording contested claims failed: {e}\n"
+                  f"run it again with: uv run python -m kdbagent.contest {args.pdf}", file=sys.stderr)
+            return 1
+        finally:
+            ctx.lake.close()
+    return 0
 
 
 if __name__ == "__main__":
