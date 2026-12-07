@@ -1,8 +1,11 @@
 # Findings: incremental ingest of LIBERO-Plus (arXiv 2510.13626)
 
 **Team:** team-vpg
+
 **Before:** Submission 1, lake snapshot `263`
+
 **After:** Submission 2, lake snapshot `271`
+
 **Steps for Submission 2:** `kdb ingest kdb/papers/2510.13626.pdf --no-contest`, then `python -m kdbagent.contest` (one model
 call that compares the paper's new statements with earlier statements about the same models and writes
 `contested` rows). `okf-validate` and `okf-ground` were clean after each step. 
